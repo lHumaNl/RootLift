@@ -1,0 +1,2 @@
+[console_scripts]
+rootlift = rootlift.cli.main:cli

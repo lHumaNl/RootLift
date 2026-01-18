@@ -1,0 +1,882 @@
+Metadata-Version: 2.4
+Name: rootlift
+Version: 1.0.0
+Summary: Cross-platform CLI tool for securely downloading root-owned files from remote Linux servers via SSH
+Author: RootLift Team
+License: MIT
+Project-URL: Homepage, https://github.com/lHumaNl/rootlift
+Project-URL: Documentation, https://rootlift.readthedocs.io
+Project-URL: Repository, https://github.com/lHumaNl/rootlift
+Project-URL: Issues, https://github.com/lHumaNl/rootlift/issues
+Keywords: ssh,file-transfer,devops,automation,cli,sudo,rsync,paramiko
+Classifier: Development Status :: 4 - Beta
+Classifier: Environment :: Console
+Classifier: Intended Audience :: Developers
+Classifier: Intended Audience :: System Administrators
+Classifier: License :: OSI Approved :: MIT License
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.9
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Topic :: System :: Systems Administration
+Classifier: Topic :: Utilities
+Requires-Python: >=3.9
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Requires-Dist: paramiko>=3.4.0
+Requires-Dist: PyYAML>=6.0.1
+Requires-Dist: click>=8.1.7
+Requires-Dist: rich>=13.7.0
+Requires-Dist: httpx>=0.27.0
+Requires-Dist: jsonschema>=4.21.0
+Requires-Dist: typing-extensions>=4.9.0
+Provides-Extra: dev
+Requires-Dist: pytest>=8.0.0; extra == "dev"
+Requires-Dist: pytest-cov>=4.1.0; extra == "dev"
+Requires-Dist: pytest-asyncio>=0.23.0; extra == "dev"
+Requires-Dist: pytest-mock>=3.12.0; extra == "dev"
+Requires-Dist: ruff>=0.2.0; extra == "dev"
+Requires-Dist: mypy>=1.8.0; extra == "dev"
+Requires-Dist: build>=1.0.0; extra == "dev"
+Requires-Dist: twine>=5.0.0; extra == "dev"
+Provides-Extra: docs
+Requires-Dist: mkdocs>=1.5.0; extra == "docs"
+Requires-Dist: mkdocs-material>=9.5.0; extra == "docs"
+Dynamic: license-file
+
+# RootLift
+
+**Cross-platform CLI tool for securely downloading root-owned files from remote Linux servers via SSH.**
+
+RootLift solves a common DevOps challenge: downloading files that require root/sudo access from remote servers. Whether
+you're collecting logs, backing up configurations, or retrieving protected files, RootLift handles the complexity of
+sudo elevation, cross-platform compatibility, and reliable transfers.
+
+## Features
+
+- **Cross-Platform**: Works on Windows, Linux, and macOS
+- **Dual Backend**: Automatic selection between Paramiko (Windows) and rsync (Linux/macOS)
+- **Sudo Support**: Seamlessly handles root-owned files via passwordless sudo
+- **Batch Operations**: Download from multiple hosts in parallel
+- **Checksum Verification**: MD5, SHA256, SHA512 integrity checks
+- **Retry Logic**: Exponential backoff with jitter for transient failures
+- **Flexible Configuration**: YAML config with environment variable expansion
+- **Multiple Credential Sources**: Files, environment variables, CLI arguments
+- **Progress Reporting**: Real-time transfer progress with Rich
+- **Webhook Notifications**: Integrate with Slack, Discord, or custom endpoints
+
+## Quick Start
+
+### Installation
+
+```bash
+# From PyPI (when published)
+pip install rootlift
+
+# From source
+git clone https://github.com/lHumaNl/rootlift.git
+cd rootlift
+pip install -e .
+```
+
+### Basic Usage
+
+```bash
+# Download a single file
+rootlift fetch -H server.example.com -r /var/log/syslog -L ./logs/
+
+# Download a directory
+rootlift fetch -H server.example.com -r /etc/nginx/ -L ./backup/
+
+# With custom SSH settings
+rootlift fetch -H server.example.com -r /var/log/auth.log \
+    -u admin -k ~/.ssh/mykey -P 2222 -L ./logs/
+
+# Verify with checksum
+rootlift fetch -H server.example.com -r /etc/passwd \
+    --checksum sha256 -L ./backup/
+```
+
+### Using Configuration Files
+
+```bash
+# Generate a sample configuration
+rootlift init -o rootlift.yaml
+
+# Run a configured job
+rootlift run -j fetch-logs
+
+# Run with a specific profile
+rootlift run -j fetch-logs -p production
+
+# List configured items
+rootlift list --hosts --jobs
+```
+
+## Requirements
+
+### Local Machine
+
+- Python 3.9+
+- For rsync backend (Linux/macOS): rsync installed
+
+### Remote Server
+
+- SSH access with key-based authentication
+- Passwordless sudo configured for the SSH user
+- For rsync backend: rsync installed on remote
+
+### Sudo Configuration
+
+RootLift requires passwordless sudo on remote servers. Add this to `/etc/sudoers` (use `visudo`):
+
+```sudoers
+# Allow specific user to run commands without password
+username ALL=(ALL) NOPASSWD: /bin/cat, /bin/tar, /usr/bin/rsync, /usr/bin/find, /usr/bin/stat, /usr/bin/test, /usr/bin/md5sum, /usr/bin/sha256sum, /usr/bin/sha512sum
+
+# Or allow all commands (less secure)
+username ALL=(ALL) NOPASSWD: ALL
+```
+
+## Configuration
+
+RootLift uses YAML configuration files. It searches for configuration in this order:
+
+1. Path specified with `-c/--config`
+2. `ROOTLIFT_CONFIG` environment variable
+3. `./rootlift.yaml` or `./rootlift.yml`
+4. `~/.config/rootlift/config.yaml`
+5. `~/.rootlift.yaml`
+6. `/etc/rootlift/config.yaml` (Linux/macOS only)
+
+### Configuration Structure
+
+```yaml
+# Version (optional)
+version: "1"
+
+# Default settings
+defaults:
+  user: ${env:USER}
+  port: 22
+  key: ~/.ssh/id_rsa
+  retries: 3
+  transfer_timeout: 300
+  checksum: none
+  backend: auto
+  host_key_check: warn
+
+# Host definitions
+hosts:
+  web-server:
+    address: 192.168.1.10
+
+  db-server:
+    address: db.example.com
+    user: dbadmin
+    port: 2222
+
+# Host groups for batch operations
+host_groups:
+  production:
+    hosts:
+      - name: prod-1
+        address: 10.0.1.10
+      - name: prod-2
+        address: 10.0.1.11
+
+# Path definitions
+paths:
+  nginx-logs:
+    type: directory
+    remote: /var/log/nginx
+    exclude:
+      - "*.gz"
+      - "*.old"
+
+  latest-backup:
+    type: file
+    base_path: /var/backups
+    selector: newest
+    pattern: "backup-*.tar.gz"
+
+# Job definitions
+jobs:
+  fetch-logs:
+    host: web-server
+    path: nginx-logs
+    local_path: ./logs/{host}/{date}/
+    parallel_hosts: 3
+
+# Credentials (optional, can be in separate file)
+credentials:
+  default:
+    user: admin
+    ssh_key: ~/.ssh/id_rsa
+
+# Environment-specific profiles
+profiles:
+  production:
+    defaults:
+      host_key_check: strict
+      checksum: sha256
+```
+
+### Environment Variable Expansion
+
+Configuration values support environment variable expansion:
+
+```yaml
+defaults:
+  user: ${env:SSH_USER}           # Required variable
+  user: ${env:SSH_USER|admin}     # With default value
+  key: ${env:SSH_KEY_PATH}
+
+credentials:
+  production:
+    ssh_key_passphrase: ${env:SSH_PASSPHRASE}
+```
+
+### Template Variables in Paths
+
+Local paths support template variables:
+
+| Variable     | Description      | Example               |
+|--------------|------------------|-----------------------|
+| `{host}`     | Host name        | `prod-web-1`          |
+| `{address}`  | Host IP/hostname | `192.168.1.10`        |
+| `{date}`     | Current date     | `2024-01-15`          |
+| `{datetime}` | Date and time    | `2024-01-15_14-30-00` |
+| `{time}`     | Current time     | `14-30-00`            |
+| `{user}`     | SSH username     | `admin`               |
+| `{job}`      | Job name         | `fetch-logs`          |
+| `{path}`     | Path name        | `nginx-logs`          |
+| `{year}`     | Year             | `2024`                |
+| `{month}`    | Month            | `01`                  |
+| `{day}`      | Day              | `15`                  |
+
+Example:
+
+```yaml
+local_path: ./backups/{host}/{year}/{month}/{day}/{path}/
+# Result: ./backups/prod-web-1/2024/01/15/nginx-logs/
+```
+
+## CLI Reference
+
+### Global Options
+
+```
+-c, --config PATH       Path to configuration file
+-p, --profile TEXT      Configuration profile to use
+-l, --log-level         Logging level (debug|info|warn|error)
+-q, --quiet             Suppress non-error output
+--no-color              Disable colored output
+--json                  Output in JSON format
+--version               Show version and exit
+--help                  Show help message
+```
+
+### Commands
+
+#### `fetch` - Download files/directories
+
+```bash
+rootlift fetch [OPTIONS]
+
+Options:
+  -H, --host TEXT        Remote host (required)
+  -r, --remote TEXT      Remote path (required)
+  -L, --local PATH       Local destination path
+  -u, --user TEXT        SSH username
+  -k, --key PATH         SSH private key path
+  -P, --port INTEGER     SSH port (default: 22)
+  -b, --backend          Backend: auto|paramiko|rsync
+  --checksum             Checksum: none|md5|sha256|sha512
+  -t, --timeout INTEGER  Transfer timeout in seconds
+  --retries INTEGER      Number of retry attempts
+  --bandwidth-limit INT  Bandwidth limit in KB/s
+  -n, --dry-run          Show what would be transferred
+```
+
+**Examples:**
+
+```bash
+# Basic file download
+rootlift fetch -H server -r /var/log/syslog -L ./logs/
+
+# Download with verification
+rootlift fetch -H server -r /etc/nginx/ --checksum sha256 -L ./backup/
+
+# Limit bandwidth to 1 MB/s
+rootlift fetch -H server -r /var/log/ --bandwidth-limit 1024 -L ./logs/
+
+# Dry run (show what would happen)
+rootlift fetch -H server -r /var/log/syslog -L ./logs/ --dry-run
+```
+
+#### `run` - Execute configured jobs
+
+```bash
+rootlift run [OPTIONS]
+
+Options:
+  -j, --job TEXT         Job name from configuration (required)
+  -P, --parallel INT     Number of parallel transfers
+  -n, --dry-run          Show what would be transferred
+  --continue-on-error    Continue with other hosts if one fails
+```
+
+**Examples:**
+
+```bash
+# Run a job
+rootlift run -j daily-logs
+
+# Run with parallelism
+rootlift run -j collect-configs --parallel 5
+
+# Run with specific profile
+rootlift run -j backup-all -p production
+
+# Dry run
+rootlift run -j daily-logs --dry-run
+```
+
+#### `test` - Test connectivity
+
+```bash
+rootlift test [OPTIONS]
+
+Options:
+  -H, --host TEXT        Remote host (required)
+  -u, --user TEXT        SSH username
+  -k, --key PATH         SSH private key path
+  -P, --port INTEGER     SSH port
+  --test-sudo            Test sudo access
+  --test-path TEXT       Test access to a specific path
+```
+
+**Examples:**
+
+```bash
+# Test basic connectivity
+rootlift test -H server -u admin
+
+# Test sudo access
+rootlift test -H server --test-sudo
+
+# Test access to specific path
+rootlift test -H server --test-path /var/log/secure
+```
+
+#### `list` - List configuration items
+
+```bash
+rootlift list [OPTIONS]
+
+Options:
+  --hosts    List configured hosts
+  --jobs     List configured jobs
+  --paths    List configured paths
+```
+
+**Examples:**
+
+```bash
+# List all
+rootlift list
+
+# List only hosts
+rootlift list --hosts
+
+# List as JSON
+rootlift list --jobs --json
+```
+
+#### `init` - Generate sample configuration
+
+```bash
+rootlift init [OPTIONS]
+
+Options:
+  -o, --output PATH      Output file path
+  --full                 Generate full config with all options
+```
+
+**Examples:**
+
+```bash
+# Print sample config to stdout
+rootlift init
+
+# Save to file
+rootlift init -o rootlift.yaml
+
+# Generate full configuration
+rootlift init -o rootlift.yaml --full
+```
+
+## Backends
+
+RootLift uses two backends for file transfers:
+
+### Paramiko Backend (Default on Windows)
+
+- Pure Python implementation using Paramiko SSH library
+- Uses `sudo cat` for files and `sudo tar` for directories
+- Works on all platforms without external dependencies
+- Best for: Windows users, environments without rsync
+
+### Rsync Backend (Default on Linux/macOS)
+
+- Uses native rsync with `--rsync-path="sudo rsync"`
+- Faster for large directories with incremental sync
+- Requires rsync on both local and remote machines
+- Best for: Large transfers, incremental backups
+
+### Backend Selection
+
+```yaml
+defaults:
+  backend: auto      # Auto-select based on OS (default)
+  backend: paramiko  # Force Paramiko
+  backend: rsync     # Force rsync
+```
+
+Or via CLI:
+
+```bash
+rootlift fetch -H server -r /path --backend paramiko
+```
+
+## Credentials Management
+
+### Priority Order
+
+Credentials are resolved in this order (highest priority first):
+
+1. CLI arguments (`--user`, `--key`)
+2. Environment variables (`ROOTLIFT_CRED_*`)
+3. Host-specific settings in config
+4. Named credential reference
+5. Default settings
+
+### Credential Sources
+
+#### Configuration File
+
+```yaml
+credentials:
+  production:
+    user: deploy
+    ssh_key: ~/.ssh/deploy_key
+    ssh_key_passphrase: ${env:KEY_PASSPHRASE}
+```
+
+#### Environment Variables
+
+```bash
+# Pattern: ROOTLIFT_CRED_{NAME}_{FIELD}
+export ROOTLIFT_CRED_PRODUCTION_USER=deploy
+export ROOTLIFT_CRED_PRODUCTION_KEY=~/.ssh/deploy_key
+export ROOTLIFT_CRED_PRODUCTION_PASSPHRASE=secret
+```
+
+#### Separate Credentials File
+
+For better security, store credentials separately:
+
+```yaml
+# ~/.config/rootlift/credentials.yaml
+credentials:
+  production:
+    user: deploy
+    ssh_key: ~/.ssh/deploy_key
+```
+
+Set restrictive permissions:
+
+```bash
+chmod 600 ~/.config/rootlift/credentials.yaml
+```
+
+### Placeholder Syntax
+
+Credentials support placeholder syntax:
+
+```yaml
+credentials:
+  secure:
+    user: ${env:SSH_USER}              # Environment variable
+    user: ${env:SSH_USER|default}      # With default
+    ssh_key: ${file:~/.ssh/keypath}    # Read from file
+    passphrase: ${cli:passphrase}      # From CLI --arg:passphrase=value
+```
+
+## Error Handling
+
+### Exit Codes
+
+| Code | Description              |
+|------|--------------------------|
+| 0    | Success                  |
+| 1    | General error            |
+| 2    | Connection failed        |
+| 3    | Authentication failed    |
+| 4    | Permission denied (sudo) |
+| 5    | Remote file not found    |
+| 6    | Checksum mismatch        |
+| 7    | Timeout exceeded         |
+| 8    | Partial failure (batch)  |
+| 10   | Lock conflict            |
+| 130  | Interrupted (Ctrl+C)     |
+
+### Retry Behavior
+
+RootLift automatically retries transient failures:
+
+- Connection timeouts
+- Network errors
+- Transfer interruptions
+
+Configure retry behavior:
+
+```yaml
+defaults:
+  retries: 3              # Max retry attempts
+
+# Or per-job
+jobs:
+  critical-backup:
+    retries: 5
+    timeout: 600
+```
+
+Retry uses exponential backoff with jitter:
+
+- Initial delay: 5 seconds
+- Backoff multiplier: 2x
+- Max delay: 60 seconds
+- Jitter: ±20%
+
+## Logging
+
+### Log Levels
+
+```bash
+rootlift fetch -H server -r /path --log-level debug
+```
+
+| Level | Description                   |
+|-------|-------------------------------|
+| debug | Verbose debugging information |
+| info  | Normal operational messages   |
+| warn  | Warning messages              |
+| error | Error messages only           |
+
+### JSON Output
+
+For parsing in scripts or CI/CD:
+
+```bash
+rootlift fetch -H server -r /path --json
+```
+
+Output:
+
+```json
+{
+  "success": true,
+  "host": "server",
+  "remote_path": "/var/log/syslog",
+  "local_path": "./logs/syslog",
+  "bytes_transferred": 1048576,
+  "duration_seconds": 2.5,
+  "checksum": "a1b2c3d4..."
+}
+```
+
+### Log Files
+
+```yaml
+defaults:
+  log_file: ./rootlift.log
+```
+
+## Notifications
+
+### Webhook Configuration
+
+```yaml
+notifications:
+  webhook:
+    url: https://hooks.slack.com/services/xxx
+    events:
+      - job_started
+      - job_complete
+      - job_failed
+    headers:
+      Authorization: Bearer ${env:WEBHOOK_TOKEN}
+    timeout: 30
+    retry_count: 3
+```
+
+### Webhook Payload
+
+```json
+{
+  "event": "job_complete",
+  "timestamp": "2024-01-15T14:30:00Z",
+  "job_name": "daily-logs",
+  "success": true,
+  "duration_seconds": 45.2,
+  "bytes_transferred": 10485760,
+  "details": {
+    "hosts_successful": 3,
+    "hosts_failed": 0
+  }
+}
+```
+
+## CI/CD Integration
+
+### GitHub Actions
+
+```yaml
+name: Collect Logs
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install RootLift
+        run: pip install rootlift
+
+      - name: Setup SSH Key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+
+      - name: Collect Logs
+        run: rootlift run -j collect-logs --json
+        env:
+          ROOTLIFT_CRED_DEFAULT_USER: ${{ secrets.SSH_USER }}
+```
+
+### GitLab CI
+
+```yaml
+collect-logs:
+  image: python:3.11
+  script:
+    - pip install rootlift
+    - mkdir -p ~/.ssh
+    - echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_rsa
+    - chmod 600 ~/.ssh/id_rsa
+    - rootlift run -j daily-logs
+  only:
+    - schedules
+```
+
+### Jenkins Pipeline
+
+```groovy
+pipeline {
+    agent any
+    stages {
+        stage('Collect Logs') {
+            steps {
+                withCredentials([sshUserPrivateKey(credentialsId: 'server-key', keyFileVariable: 'SSH_KEY')]) {
+                    sh '''
+                        pip install rootlift
+                        rootlift fetch -H ${SERVER} -r /var/log/app.log \
+                            -k ${SSH_KEY} -L ./logs/
+                    '''
+                }
+            }
+        }
+    }
+}
+```
+
+## SDK / Library Usage
+
+RootLift can be used as a Python library:
+
+```python
+from rootlift.transfer.engine import TransferEngine, TransferJob
+from rootlift.credentials.resolver import Credential, CredentialResolver
+from rootlift.config.models import Config, BackendType, ChecksumType
+
+# Create credential
+credential = Credential(
+    user="admin",
+    ssh_key_path="~/.ssh/id_rsa",
+    port=22,
+)
+
+# Create transfer job
+job = TransferJob(
+    host="server.example.com",
+    address="192.168.1.10",
+    remote_path="/var/log/syslog",
+    local_path="./logs/syslog",
+    credential=credential,
+    checksum=ChecksumType.SHA256,
+    timeout=300,
+    retries=3,
+)
+
+# Execute transfer
+config = Config()
+resolver = CredentialResolver()
+engine = TransferEngine(config, resolver)
+
+result = engine.execute_jobs([job])
+for r in result:
+    if r.success:
+        print(f"Downloaded {r.transfer_result.bytes_transferred} bytes")
+    else:
+        print(f"Failed: {r.error}")
+```
+
+## Troubleshooting
+
+### Connection Issues
+
+**Problem**: Connection refused
+
+```
+ConnectionRefusedError: Connection refused by remote host
+```
+
+**Solutions**:
+
+- Verify SSH service is running: `systemctl status sshd`
+- Check firewall rules: `sudo iptables -L`
+- Verify correct port: `ssh -p PORT user@host`
+
+---
+
+**Problem**: Authentication failed
+
+```
+AuthenticationError: SSH authentication failed
+```
+
+**Solutions**:
+
+- Verify key permissions: `chmod 600 ~/.ssh/id_rsa`
+- Test SSH manually: `ssh -i ~/.ssh/key user@host`
+- Check authorized_keys on remote server
+
+---
+
+**Problem**: Host key verification failed
+
+```
+HostKeyMismatchError: Host key verification failed
+```
+
+**Solutions**:
+
+- If legitimate change: `ssh-keygen -R hostname`
+- Investigate potential MITM attack
+- Use `--host-key-check warn` temporarily
+
+### Permission Issues
+
+**Problem**: Sudo password required
+
+```
+SudoPasswordRequiredError: NOPASSWD not configured
+```
+
+**Solution**: Configure passwordless sudo (see Requirements section)
+
+---
+
+**Problem**: Permission denied on remote file
+
+```
+FilePermissionDeniedError: Cannot read remote file
+```
+
+**Solutions**:
+
+- Verify sudo allows the command
+- Check file exists: `sudo ls -la /path/to/file`
+- Verify SELinux/AppArmor isn't blocking
+
+### Transfer Issues
+
+**Problem**: Transfer timeout
+
+```
+TransferTimeoutError: Transfer timed out after 300s
+```
+
+**Solutions**:
+
+- Increase timeout: `--timeout 600`
+- Check network connectivity
+- Try limiting bandwidth: `--bandwidth-limit 1024`
+
+---
+
+**Problem**: Checksum mismatch
+
+```
+ChecksumMismatchError: Checksum verification failed
+```
+
+**Solutions**:
+
+- File may have changed during transfer - retry
+- Network corruption - retry with lower bandwidth
+- Disable checksum temporarily: `--checksum none`
+
+## Contributing
+
+Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+
+```bash
+# Setup development environment
+git clone https://github.com/lHumaNl/rootlift.git
+cd rootlift
+pip install -e ".[dev]"
+
+# Run tests
+pytest
+
+# Run linting
+ruff check src/
+
+# Run type checking
+mypy src/
+```
+
+## License
+
+MIT License - see [LICENSE](LICENSE) for details.
+
+## Acknowledgments
+
+- [Paramiko](https://www.paramiko.org/) - SSH library for Python
+- [Click](https://click.palletsprojects.com/) - CLI framework
+- [Rich](https://rich.readthedocs.io/) - Terminal formatting
+- [PyYAML](https://pyyaml.org/) - YAML parser
